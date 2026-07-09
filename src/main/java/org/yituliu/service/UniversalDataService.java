@@ -17,7 +17,7 @@ import java.util.Date;
 import java.util.List;
 
 @Service
-public class UniversalDataSerivce {
+public class UniversalDataService {
 
     private static final String REDIS_TOKEN_PREFIX = "api:key:";
 
@@ -26,7 +26,7 @@ public class UniversalDataSerivce {
     private final RedisTemplate<String, Object> redisTemplate;
     private final IdGenerator idGenerator;
 
-    public UniversalDataSerivce(UniversalDataMapper universalDataMapper,
+    public UniversalDataService(UniversalDataMapper universalDataMapper,
             ProjectCredentialMapper projectCredentialMapper,
             RedisTemplate<String, Object> redisTemplate) {
         this.universalDataMapper = universalDataMapper;

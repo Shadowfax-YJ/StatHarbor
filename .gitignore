@@ -40,3 +40,8 @@ DeepSeek/
 
 /src/test/java/org/yituliu/local/
 /src/test/resources/local/
+
+### Agent local config ###
+/AGENTS.md
+/CLAUDE.md
+/docs/agents/

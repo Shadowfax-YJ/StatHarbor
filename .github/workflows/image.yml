@@ -1,0 +1,135 @@
+name: Publish Backend Image
+run-name: Publish ${{ inputs.source_branch || github.ref_name }} as ${{ inputs.image_tag || github.ref_name }}
+
+on:
+  workflow_call:
+    inputs:
+      source_branch:
+        description: Source branch to build
+        required: true
+        type: string
+      image_tag:
+        description: Version tag to publish
+        required: true
+        type: string
+    secrets:
+      TCR_USERNAME:
+        required: true
+      TCR_PASSWORD:
+        required: true
+  workflow_dispatch:
+    inputs:
+      source_branch:
+        description: Source branch to build
+        required: true
+        type: choice
+        options:
+          - main
+          - dev
+      image_tag:
+        description: Version tag to publish, for example v0.1.0 or dev-20260710
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-image-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  build-and-push:
+    name: Verify, build, and push to TCR
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.source_branch }}
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Verify with Maven
+        if: github.event_name == 'workflow_dispatch'
+        run: mvn --batch-mode --no-transfer-progress verify
+
+      - name: Prepare image metadata
+        id: meta
+        shell: bash
+        env:
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          TCR_REGISTRY: ${{ vars.TCR_REGISTRY }}
+          TCR_NAMESPACE: ${{ vars.TCR_NAMESPACE }}
+          TCR_IMAGE_NAME: ${{ vars.TCR_IMAGE_NAME }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "${TCR_REGISTRY}" =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
+            echo "TCR registry must be a host name without a URL scheme or path" >&2
+            exit 1
+          fi
+
+          repository_component='^[a-z0-9]+([._-][a-z0-9]+)*$'
+          if [[ ! "${TCR_NAMESPACE}" =~ ${repository_component} ]]; then
+            echo "TCR namespace is not a valid Docker repository component" >&2
+            exit 1
+          fi
+          if [[ ! "${TCR_IMAGE_NAME}" =~ ${repository_component} ]]; then
+            echo "TCR image name is not a valid Docker repository component" >&2
+            exit 1
+          fi
+
+          if [[ ! "${IMAGE_TAG}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "Image tag is not a valid Docker tag" >&2
+            exit 1
+          fi
+
+          image="${TCR_REGISTRY}/${TCR_NAMESPACE}/${TCR_IMAGE_NAME}"
+          full_sha="$(git rev-parse HEAD)"
+          short_sha="${full_sha:0:12}"
+          immutable_tag="${SOURCE_BRANCH}-${short_sha}"
+
+          {
+            echo "image=${image}"
+            echo "full_sha=${full_sha}"
+            echo "immutable_tag=${immutable_tag}"
+            echo "version_tag=${IMAGE_TAG}"
+            echo "tags<<EOF"
+            echo "${image}:${IMAGE_TAG}"
+            if [ "${IMAGE_TAG}" != "${immutable_tag}" ]; then
+              echo "${image}:${immutable_tag}"
+            fi
+            echo "EOF"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Tencent Cloud TCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.TCR_REGISTRY }}
+          username: ${{ secrets.TCR_USERNAME }}
+          password: ${{ secrets.TCR_PASSWORD }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.meta.outputs.full_sha }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.version_tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

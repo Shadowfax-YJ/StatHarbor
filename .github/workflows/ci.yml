@@ -87,3 +87,5 @@ jobs:
     with:
       source_branch: ${{ github.ref_name }}
       image_tag: ${{ github.ref_name }}
+    # Work around actions/runner#4453: Environment secrets otherwise resolve empty.
+    secrets: inherit

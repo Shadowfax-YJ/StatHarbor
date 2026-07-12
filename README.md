@@ -40,7 +40,12 @@ docker run --rm -p 10010:10010 \
 
 ## 镜像发布
 
-先在仓库的 `Settings > Secrets and variables > Actions` 中配置：
+先在仓库的 `Settings > Environments` 中分别配置 `production` 和 `staging`：
+
+- `production`：部署分支限制为 `main`。
+- `staging`：部署分支限制为 `dev`。
+
+两个 Environment 都需要各自配置以下同名项目：
 
 - Variables：
   - `TCR_REGISTRY`：TCR 域名，不包含 `https://`。
@@ -50,12 +55,14 @@ docker run --rm -p 10010:10010 \
   - `TCR_USERNAME`：TCR 登录用户名。
   - `TCR_PASSWORD`：TCR 登录密码。
 
+Environment 级配置会覆盖同名的 Repository Variables 和 Secrets。完成迁移后应删除仓库级同名配置，避免环境缺项时意外回退到共享配置。
+
 `main` 或 `dev` 的后端相关代码发生 push，并且 CI 验证成功后会自动发布：
 
-- `main` push：推送 `main` 和 `main-<12位commit sha>`。
-- `dev` push：推送 `dev` 和 `dev-<12位commit sha>`。
+- `main` push：使用 `production` 的 Variables/Secrets，推送 `main` 和 `main-<12位commit sha>`。
+- `dev` push：使用 `staging` 的 Variables/Secrets，推送 `dev` 和 `dev-<12位commit sha>`。
 
-也可以在 GitHub Actions 中手动运行 `Publish Backend Image`，选择要构建的 `main` 或 `dev` 分支，并输入 `image_tag`，例如 `v0.1.0`。手动发布会推送该版本标签以及对应的 `<source_branch>-<12位commit sha>` 固定标签。TCR 用户名和密码都不会进入 `workflow_dispatch` 输入或运行事件数据。
+也可以在 GitHub Actions 中手动运行 `Publish Backend Image`。通过 `Use workflow from` 选择 `main` 或 `dev`，再输入 `image_tag`，例如 `v0.1.0`。手动发布使用所选分支对应的 Environment，并推送该版本标签以及 `<source_branch>-<12位commit sha>` 固定标签。TCR 用户名和密码都不会进入 `workflow_dispatch` 输入或运行事件数据。
 
 ## 分支保护
 

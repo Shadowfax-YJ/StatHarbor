@@ -1,5 +1,5 @@
 name: Publish Backend Image
-run-name: Publish ${{ inputs.source_branch || github.ref_name }} as ${{ inputs.image_tag || github.ref_name }}
+run-name: Publish ${{ inputs.source_branch || github.ref_name }} as ${{ inputs.image_tag || github.ref_name }} to ${{ (inputs.source_branch || github.ref_name) == 'main' && 'production' || 'staging' }}
 
 on:
   workflow_call:
@@ -12,20 +12,8 @@ on:
         description: Version tag to publish
         required: true
         type: string
-    secrets:
-      TCR_USERNAME:
-        required: true
-      TCR_PASSWORD:
-        required: true
   workflow_dispatch:
     inputs:
-      source_branch:
-        description: Source branch to build
-        required: true
-        type: choice
-        options:
-          - main
-          - dev
       image_tag:
         description: Version tag to publish, for example v0.1.0 or dev-20260710
         required: true
@@ -42,15 +30,17 @@ jobs:
   build-and-push:
     name: Verify, build, and push to TCR
     runs-on: ubuntu-latest
+    environment:
+      name: ${{ (inputs.source_branch || github.ref_name) == 'main' && 'production' || 'staging' }}
 
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
-          ref: ${{ github.event_name == 'push' && github.sha || inputs.source_branch }}
+          ref: ${{ github.sha }}
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -64,13 +54,18 @@ jobs:
         id: meta
         shell: bash
         env:
-          SOURCE_BRANCH: ${{ inputs.source_branch }}
+          SOURCE_BRANCH: ${{ inputs.source_branch || github.ref_name }}
           IMAGE_TAG: ${{ inputs.image_tag }}
           TCR_REGISTRY: ${{ vars.TCR_REGISTRY }}
           TCR_NAMESPACE: ${{ vars.TCR_NAMESPACE }}
           TCR_IMAGE_NAME: ${{ vars.TCR_IMAGE_NAME }}
         run: |
           set -euo pipefail
+
+          if [ "${SOURCE_BRANCH}" != "main" ] && [ "${SOURCE_BRANCH}" != "dev" ]; then
+            echo "Only main and dev can publish backend images" >&2
+            exit 1
+          fi
 
           if [[ ! "${TCR_REGISTRY}" =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
             echo "TCR registry must be a host name without a URL scheme or path" >&2
@@ -111,17 +106,17 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to Tencent Cloud TCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ vars.TCR_REGISTRY }}
           username: ${{ secrets.TCR_USERNAME }}
           password: ${{ secrets.TCR_PASSWORD }}
 
       - name: Build and push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile
